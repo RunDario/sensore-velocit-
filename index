@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Misuratore Velocità Fogli & Rotazione</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --good:#22c55e; --danger:#ef4444; --warn:#f59e0b; --text:#f8fafc; --muted:#94a3b8; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); display:flex; flex-direction:column; align-items:center; padding:12px; gap:12px; }
+    h1 { font-size:1.15rem; margin:4px 0; text-align:center; color:var(--accent); }
+    .viewer { position:relative; width:100%; max-width:640px; border-radius:14px; overflow:hidden; background:#000; border:2px solid #334155; }
+    video { display:none; }
+    canvas { width:100%; height:auto; display:block; touch-action:manipulation; }
+    .rec-badge { position:absolute; top:10px; right:10px; background:rgba(239,68,68,.92); color:#fff; font-weight:800; font-size:.8rem; padding:5px 10px; border-radius:999px; display:none; align-items:center; gap:6px; }
+    .rec-badge.active { display:flex; }
+    .dot { width:8px; height:8px; background:#fff; border-radius:50%; animation:blink 1s infinite; }
+    @keyframes blink { 50% { opacity:.2; } }
+    .readout { width:100%; max-width:640px; background:var(--card); border-radius:14px; padding:14px; display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; border:1px solid #334155; }
+    .metric-big { grid-column:span 3; background:#0b1220; padding:12px; border-radius:10px; }
+    .metric-big .val { font-size:2.8rem; font-weight:800; color:var(--good); line-height:1.1; }
+    .metric-big .lbl { font-size:.82rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin-top:4px; }
+    .metric-big .kmh { font-size:1.3rem; font-weight:700; color:var(--accent); margin-top:2px; }
+    .sub-box { background:#0b1220; padding:8px 6px; border-radius:8px; }
+    .sub-box .val { font-size:1.05rem; font-weight:700; }
+    .sub-box .lbl { font-size:.72rem; color:var(--muted); }
+    .controls { width:100%; max-width:640px; background:var(--card); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; border:1px solid #334155; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+    .measure-bar { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    label { font-size:.85rem; color:var(--muted); }
+    select, input[type="number"], input[type="range"] { background:#0f172a; color:var(--text); border:1px solid #475569; border-radius:8px; padding:7px 10px; font-size:.9rem; }
+    input[type="number"] { width:95px; }
+    button { background:var(--accent); color:#082f49; border:none; border-radius:8px; padding:10px 14px; font-weight:700; font-size:.9rem; cursor:pointer; }
+    button:disabled { opacity:.4; cursor:not-allowed; }
+    button.secondary { background:#334155; color:var(--text); }
+    button.warn { background:var(--warn); color:#1c1917; }
+    button.start-rec { background:var(--good); color:#052e16; font-size:1rem; padding:12px; }
+    button.stop-rec { background:var(--danger); color:#fff; font-size:1rem; padding:12px; }
+    .status { font-size:.82rem; color:#cbd5e1; background:#0f172a; padding:8px 10px; border-radius:8px; border-left:3px solid var(--accent); }
+    .log-box { background:#0b1220; border-radius:8px; padding:8px 10px; font-size:.8rem; color:#cbd5e1; max-height:110px; overflow-y:auto; }
+    .log-item { padding:3px 0; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; gap:8px; }
+    .log-item:last-child { border-bottom:none; }
+    .security-note { width:100%; max-width:640px; font-size:.75rem; color:var(--muted); text-align:center; padding:4px 8px; }
+  </style>
+</head>
+<body>
+
+  <h1>Misuratore Velocità Fogli &amp; Rotazione</h1>
+
+  <div class="viewer">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="canvas"></canvas>
+    <div class="rec-badge" id="recBadge"><span class="dot"></span> ATTIVO (<span id="timerBadge">0.0s</span>)</div>
+  </div>
+
+  <div class="readout">
+    <div class="metric-big">
+      <div class="val" id="speedMMin">0.0</div>
+      <div class="kmh" id="speedKmh">0.0 km/h</div>
+      <div class="lbl" id="mainLabel">Ultimo foglio / giro (metri / minuto)</div>
+    </div>
+    <div class="sub-box">
+      <div class="val" id="avgSessionEl">0.0 m/min</div>
+      <div class="lbl">Media sessione</div>
+    </div>
+    <div class="sub-box">
+      <div class="val" id="lastTimeEl">0.00 s</div>
+      <div class="lbl" id="timeLbl">Tempo transito</div>
+    </div>
+    <div class="sub-box">
+      <div class="val" id="countEl">0</div>
+      <div class="lbl" id="countLbl">Fogli rilevati</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="status" id="statusText">
+      1) Avvia fotocamera • 2) Imposta lunghezza foglio (o diametro) • 3) Premi START.
+    </div>
+
+    <div class="measure-bar">
+      <button id="recStartBtn" class="start-rec" disabled>▶ START Misura</button>
+      <button id="recStopBtn" class="stop-rec" disabled>⏹ STOP &amp; Azzera</button>
+    </div>
+
+    <div class="row">
+      <button id="camBtn">Avvia Fotocamera</button>
+      <button id="switchCamBtn" class="secondary">Cambia Camera</button>
+      <button id="resetLogBtn" class="warn">Reset Conteggi</button>
+    </div>
+
+    <div class="row">
+      <label for="modeSelect">Modalità di misura:</label>
+      <select id="modeSelect">
+        <option value="sheet">Foglio di cartone (tempo di passaggio)</option>
+        <option value="spin">Oggetto che gira (diametro / giri)</option>
+      </select>
+    </div>
+
+    <div class="row" id="sheetRow">
+      <label for="sheetLenInput">Lunghezza foglio di cartone (metri):</label>
+      <input type="number" id="sheetLenInput" step="0.01" min="0.02" value="1.20" />
+    </div>
+
+    <div class="row" id="spinRow" style="display:none;">
+      <label for="diameterInput">Diametro oggetto che gira (metri):</label>
+      <input type="number" id="diameterInput" step="0.01" min="0.01" value="0.30" />
+    </div>
+
+    <div class="row">
+      <label for="minGapInput">Pausa minima tra pezzi/giri (ms):</label>
+      <input type="number" id="minGapInput" step="50" min="100" max="5000" value="350" />
+    </div>
+
+    <div class="row">
+      <label for="thresholdRange">Sensibilità rilevamento: <span id="threshVal">24</span></label>
+      <input type="range" id="thresholdRange" min="10" max="80" value="24" />
+    </div>
+
+    <div class="log-box" id="logBox">Nessun passaggio registrato.</div>
+  </div>
+
+  <div class="security-note">
+    Nota privacy: tutto il flusso video viene elaborato localmente nel browser. Nessun dato o immagine viene salvato o inviato a server esterni.
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const video = $('video'), canvas = $('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const modeSelect = $('modeSelect');
+    const sheetRow = $('sheetRow'), spinRow = $('spinRow');
+    const sheetLenInput = $('sheetLenInput'), diameterInput = $('diameterInput'), minGapInput = $('minGapInput');
+    const thresholdRange = $('thresholdRange'), threshVal = $('threshVal');
+    const recStartBtn = $('recStartBtn'), recStopBtn = $('recStopBtn'), resetLogBtn = $('resetLogBtn');
+    const speedMMinEl = $('speedMMin'), speedKmhEl = $('speedKmh'), mainLabelEl = $('mainLabel');
+    const avgSessionEl = $('avgSessionEl'), lastTimeEl = $('lastTimeEl'), countEl = $('countEl');
+    const timeLbl = $('timeLbl'), countLbl = $('countLbl'), statusText = $('statusText'), logBox = $('logBox');
+    const recBadge = $('recBadge'), timerBadge = $('timerBadge');
+
+    const KMH = 0.06; // 1 m/min = 0.06 km/h
+    const PROC_W = 160;
+    let procH = 120;
+    const procCanvas = document.createElement('canvas');
+    const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+
+    let stream = null, useEnvironmentCam = true, running = false;
+    let prevGray = null, bgGray = null;
+    let isActive = false, sessionStart = 0;
+
+    // Stato rilevamento fogli (ingresso / uscita nella fascia centrale)
+    let sheetPresent = false, sheetEnterTime = 0, lastExitTime = 0;
+
+    // Stato rilevamento rotazione (ciclo periodico di variazione nella fascia)
+    let spinHigh = false, lastCycleTime = 0, spinIntervals = [];
+
+    // Storico velocità (m/min)
+    let speedsMMin = [];
+
+    function savePrefs() {
+      try {
+        localStorage.setItem('vel_foglio_prefs', JSON.stringify({
+          mode: modeSelect.value,
+          sheetLen: sheetLenInput.value,
+          diameter: diameterInput.value,
+          minGap: minGapInput.value,
+          thresh: thresholdRange.value
+        }));
+      } catch (_) {}
+    }
+
+    function loadPrefs() {
+      try {
+        const raw = localStorage.getItem('vel_foglio_prefs');
+        if (!raw) return;
+        const p = JSON.parse(raw);
+        if (p.mode) modeSelect.value = p.mode;
+        if (p.sheetLen) sheetLenInput.value = p.sheetLen;
+        if (p.diameter) diameterInput.value = p.diameter;
+        if (p.minGap) minGapInput.value = p.minGap;
+        if (p.thresh) thresholdRange.value = p.thresh;
+      } catch (_) {}
+      threshVal.textContent = thresholdRange.value;
+      syncModeUI();
+    }
+
+    function syncModeUI() {
+      const isSheet = modeSelect.value === 'sheet';
+      sheetRow.style.display = isSheet ? 'flex' : 'none';
+      spinRow.style.display = isSheet ? 'none' : 'flex';
+      timeLbl.textContent = isSheet ? 'Tempo foglio' : 'Tempo giro';
+      countLbl.textContent = isSheet ? 'Fogli rilevati' : 'Giri rilevati';
+      mainLabelEl.textContent = isSheet
+        ? 'Velocità ultimo foglio (metri / minuto)'
+        : 'Velocità periferica ultimo giro (metri / minuto)';
+      resetStats();
+    }
+
+    function setReadout(mmin, sec, count) {
+      speedMMinEl.textContent = mmin.toFixed(1);
+      speedKmhEl.textContent = (mmin * KMH).toFixed(1) + ' km/h';
+      lastTimeEl.textContent = sec > 0 ? sec.toFixed(2) + ' s' : '0.00 s';
+      countEl.textContent = String(count);
+
+      if (!speedsMMin.length) {
+        avgSessionEl.innerHTML = `0.0 m/min<br><small>0.0 km/h</small>`;
+        return;
+      }
+      const avg = speedsMMin.reduce((a, b) => a + b, 0) / speedsMMin.length;
+      avgSessionEl.innerHTML = `${avg.toFixed(1)} m/min<br><small>${(avg * KMH).toFixed(1)} km/h</small>`;
+    }
+
+    function addLog(text) {
+      if (speedsMMin.length === 1) logBox.innerHTML = '';
+      const div = document.createElement('div');
+      div.className = 'log-item';
+      div.textContent = text;
+      logBox.prepend(div);
+    }
+
+    function resetStats() {
+      speedsMMin = [];
+      spinIntervals = [];
+      sheetPresent = false;
+      sheetEnterTime = 0;
+      lastExitTime = 0;
+      spinHigh = false;
+      lastCycleTime = 0;
+      setReadout(0, 0, 0);
+      logBox.textContent = 'Nessun passaggio registrato.';
+    }
+
+    thresholdRange.addEventListener('input', () => { threshVal.textContent = thresholdRange.value; savePrefs(); });
+    modeSelect.addEventListener('change', () => { savePrefs(); syncModeUI(); });
+    [sheetLenInput, diameterInput, minGapInput].forEach(el => el.addEventListener('change', savePrefs));
+    resetLogBtn.addEventListener('click', resetStats);
+
+    async function startCamera() {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: useEnvironmentCam ? { ideal: 'environment' } : 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        procH = Math.round((canvas.height / canvas.width) * PROC_W);
+        procCanvas.width = PROC_W;
+        procCanvas.height = procH;
+        prevGray = null;
+        bgGray = null;
+        recStartBtn.disabled = isActive;
+
+        if (!running) { running = true; scheduleNext(); }
+        statusText.textContent = 'Camera attiva: inquadra la fascia di passaggio, imposta la misura reale e premi START.';
+      } catch (err) {
+        statusText.textContent = 'Errore fotocamera: ' + err.message + ' (verifica permessi e HTTPS).';
+      }
+    }
+
+    $('camBtn').addEventListener('click', startCamera);
+    $('switchCamBtn').addEventListener('click', () => { useEnvironmentCam = !useEnvironmentCam; startCamera(); });
+
+    recStartBtn.addEventListener('click', () => {
+      isActive = true;
+      sessionStart = performance.now();
+      bgGray = null;
+      sheetPresent = false;
+      spinHigh = false;
+      lastCycleTime = 0;
+      recStartBtn.disabled = true;
+      recStopBtn.disabled = false;
+      recBadge.classList.add('active');
+      statusText.textContent = modeSelect.value === 'sheet'
+        ? 'In ascolto: ogni foglio che attraversa la fascia centrale avvia e ferma il cronometro.'
+        : 'In ascolto: rilevo i cicli completi dell\'oggetto che gira nella fascia centrale.';
+    });
+
+    recStopBtn.addEventListener('click', () => {
+      isActive = false;
+      sheetPresent = false;
+      recStartBtn.disabled = false;
+      recStopBtn.disabled = true;
+      recBadge.classList.remove('active');
+      statusText.textContent = 'Misura fermata.';
+    });
+
+    function scheduleNext() {
+      if ('requestVideoFrameCallback' in video) {
+        video.requestVideoFrameCallback((now, meta) => onFrame(now, meta.captureTime || now));
+      } else {
+        requestAnimationFrame(now => onFrame(now, now));
+      }
+    }
+
+    function onFrame(now, tc) {
+      scheduleNext();
+      if (video.readyState >= 2) processFrame(now, tc);
+    }
+
+    function processFrame(now, tc) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      procCtx.drawImage(video, 0, 0, PROC_W, procH);
+      const rgba = procCtx.getImageData(0, 0, PROC_W, procH).data;
+
+      const n = PROC_W * procH;
+      const gray = new Uint8Array(n);
+      for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
+        gray[p] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+      }
+
+      // Fascia centrale di rilevamento (30% centrale in larghezza e 50% in altezza)
+      const xStart = Math.floor(PROC_W * 0.35);
+      const xEnd = Math.ceil(PROC_W * 0.65);
+      const yStart = Math.floor(procH * 0.25);
+      const yEnd = Math.ceil(procH * 0.75);
+
+      if (!bgGray) bgGray = new Float32Array(gray);
+
+      const thresh = Number(thresholdRange.value);
+      let changed = 0, totalBand = 0;
+
+      for (let y = yStart; y < yEnd; y++) {
+        const row = y * PROC_W;
+        for (let x = xStart; x < xEnd; x++) {
+          const idx = row + x;
+          totalBand++;
+          const diffBg = Math.abs(gray[idx] - bgGray[idx]);
+          if (diffBg > thresh) changed++;
+          // Aggiorna lentamente lo sfondo solo quando non c'è oggetto presente
+          if (!sheetPresent) {
+            bgGray[idx] = bgGray[idx] * 0.96 + gray[idx] * 0.04;
+          }
+        }
+      }
+
+      const ratio = totalBand > 0 ? changed / totalBand : 0;
+      const minGapMs = Math.max(100, parseFloat(minGapInput.value) || 350);
+
+      if (isActive) {
+        timerBadge.textContent = `${((now - sessionStart) / 1000).toFixed(1)}s`;
+
+        if (modeSelect.value === 'sheet') {
+          const sheetLen = Math.max(0.02, parseFloat(sheetLenInput.value) || 1.0);
+          if (!sheetPresent && ratio > 0.28 && (tc - lastExitTime) >= minGapMs) {
+            sheetPresent = true;
+            sheetEnterTime = tc;
+          } else if (sheetPresent && ratio < 0.14) {
+            sheetPresent = false;
+            lastExitTime = tc;
+            const dtSec = (tc - sheetEnterTime) / 1000;
+            if (dtSec >= 0.08 && dtSec <= 60) {
+              const vMMin = (sheetLen / dtSec) * 60;
+              speedsMMin.push(vMMin);
+              setReadout(vMMin, dtSec, speedsMMin.length);
+              addLog(`Foglio #${speedsMMin.length}: ${vMMin.toFixed(1)} m/min (${(vMMin * KMH).toFixed(1)} km/h) in ${dtSec.toFixed(2)}s`);
+            }
+          }
+        } else {
+          // Modalità rotazione: rileva picchi ciclici di variazione nella fascia
+          const diameter = Math.max(0.01, parseFloat(diameterInput.value) || 0.30);
+          const circumference = Math.PI * diameter;
+          if (!spinHigh && ratio > 0.30) {
+            spinHigh = true;
+            if (lastCycleTime > 0) {
+              const dtSec = (tc - lastCycleTime) / 1000;
+              if (dtSec >= 0.12 && dtSec <= 30 && (tc - lastCycleTime) >= minGapMs) {
+                const vMMin = (circumference / dtSec) * 60;
+                speedsMMin.push(vMMin);
+                spinIntervals.push(dtSec);
+                setReadout(vMMin, dtSec, speedsMMin.length);
+                const rpm = (60 / dtSec).toFixed(0);
+                addLog(`Giro #${speedsMMin.length}: ${vMMin.toFixed(1)} m/min · ${rpm} giri/min (${dtSec.toFixed(2)}s)`);
+              }
+            }
+            lastCycleTime = tc;
+          } else if (spinHigh && ratio < 0.15) {
+            spinHigh = false;
+          }
+        }
+      }
+
+      prevGray = gray;
+
+      // Disegna la fascia di rilevamento sul canvas
+      const rx = (xStart / PROC_W) * canvas.width;
+      const ry = (yStart / procH) * canvas.height;
+      const rw = ((xEnd - xStart) / PROC_W) * canvas.width;
+      const rh = ((yEnd - yStart) / procH) * canvas.height;
+
+      ctx.strokeStyle = sheetPresent ? '#22c55e' : (isActive ? '#38bdf8' : '#64748b');
+      ctx.lineWidth = 3;
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      ctx.fillStyle = sheetPresent ? '#22c55e' : '#38bdf8';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      const tag = modeSelect.value === 'sheet'
+        ? (sheetPresent ? 'FOGLIO IN TRANSITO...' : `FASCIA FOGLIO (${sheetLenInput.value || '1.0'} m)`)
+        : `FASCIA ROTAZIONE (Ø ${diameterInput.value || '0.3'} m)`;
+      ctx.fillText(tag, rx + 6, Math.max(20, ry - 8));
+    }
+
+    loadPrefs();
+  </script>
+</body>
+</html>
